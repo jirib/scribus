@@ -1596,33 +1596,47 @@ void ScPageOutput::drawMarks(ScPage* page, ScPainterExBase* painter, const Marks
 	}
 	if (options.registrationMarks)
 	{
-		double posX = (2* offsetX + width) / 2.0 - 7.0;
-		double posY = (offsetY + height + bleedBottom + markOffs + 3.0);
-		painter->save();
-		painter->translate(posX, posY);
-		drawRegistrationCross(painter);
-		painter->restore();
-		posX = (2 * offsetX + width) / 2.0 - 7.0;
-		posY = (offsetY - bleedTop - markOffs - 17);
-		painter->save();
-		painter->translate(posX, posY);
-		drawRegistrationCross(painter);
-		painter->restore();
+	        if (bleedBottom > 0.0)
+		  {
+		    double posX = (2 * offsetX + width) / 2.0 - 7.0;
+		    double posY = offsetY + height + bleedBottom + markOffs + 3.0;
+		    painter->save();
+		    painter->translate(posX, posY);
+		    drawRegistrationCross(painter);
+		    painter->restore();
+		  }
 
-		posX = (offsetX - bleedLeft - markOffs - 17);
-		posY = (2 * offsetY + height) / 2.0 - 7.0;
-		painter->save();
-		painter->translate(posX, posY);
-		drawRegistrationCross(painter);
-		painter->restore();
-		posX = (offsetX + width + bleedRight + markOffs + 3.0);
-		posY = (2 * offsetY + height) / 2.0 - 7.0;
-		painter->save();
-		painter->translate(posX, posY);
-		drawRegistrationCross(painter);
-		painter->restore();
+		if (bleedTop > 0.0)
+		  {
+		    double posX = (2 * offsetX + width) / 2.0 - 7.0;
+		    double posY = offsetY - bleedTop - markOffs - 17;
+		    painter->save();
+		    painter->translate(posX, posY);
+		    drawRegistrationCross(painter);
+		    painter->restore();
+		  }
+
+		if (bleedLeft > 0.0)
+		  {
+		    double posX = offsetX - bleedLeft - markOffs - 17;
+		    double posY = (2 * offsetY + height) / 2.0 - 7.0;
+		    painter->save();
+		    painter->translate(posX, posY);
+		    drawRegistrationCross(painter);
+		    painter->restore();
+		  }
+
+		if (bleedRight > 0.0)
+		  {
+		    double posX = offsetX + width + bleedRight + markOffs + 3.0;
+		    double posY = (2 * offsetY + height) / 2.0 - 7.0;
+		    painter->save();
+		    painter->translate(posX, posY);
+		    drawRegistrationCross(painter);
+		    painter->restore();
+		  }
 	}
-	if (options.colorMarks)
+	if (options.colorMarks && bleedTop > 0.0)
 	{
 		int shade = 100;
 		double startX = offsetX + 6.0;
