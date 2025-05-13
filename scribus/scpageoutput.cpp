@@ -1686,33 +1686,49 @@ void ScPageOutput::drawBoxMarks(ScPainterExBase* painter, const QRectF& box, con
 	double bleedBottom = bleedBox.bottom();
 	double bleedTop = bleedBox.top();
 	// Top Left
-	start.setXY(bleedLeft - offset, top);
-	end.setXY  (bleedLeft - offset - markSize, top);
-	painter->drawLine(start, end);
-	start.setXY(left, bleedTop - offset);
-	end.setXY  (left, bleedTop - offset - markSize);
-	painter->drawLine(start, end);
+	if (bleedTop > 0.0 && bleedLeft > 0.0)
+	{
+		start.setXY(bleedLeft - offset, top);
+		end.setXY(bleedLeft - offset - markSize, top);
+		painter->drawLine(start, end);
+
+		start.setXY(left, bleedTop - offset);
+		end.setXY(left, bleedTop - offset - markSize);
+		painter->drawLine(start, end);
+	}
 	// Top Right
-	start.setXY(bleedRight + offset, top);
-	end.setXY  (bleedRight + offset + markSize, top);
-	painter->drawLine(start, end);
-	start.setXY(right, bleedTop - offset);
-	end.setXY  (right, bleedTop - offset - markSize);
-	painter->drawLine(start, end);
+	if (bleedTop > 0.0 && bleedRight > 0.0)
+	{
+		start.setXY(bleedRight + offset, top);
+		end.setXY(bleedRight + offset + markSize, top);
+		painter->drawLine(start, end);
+
+		start.setXY(right, bleedTop - offset);
+		end.setXY(right, bleedTop - offset - markSize);
+		painter->drawLine(start, end);
+	}
 	// Bottom Left
-	start.setXY(bleedLeft - offset, bottom);
-	end.setXY  (bleedLeft - offset - markSize, bottom);
-	painter->drawLine(start, end);
-	start.setXY(left, bleedBottom + offset);
-	end.setXY  (left, bleedBottom + offset + markSize);
-	painter->drawLine(start, end);
+	if (bleedBottom > 0.0 && bleedLeft > 0.0)
+	{
+		start.setXY(bleedLeft - offset, bottom);
+		end.setXY(bleedLeft - offset - markSize, bottom);
+		painter->drawLine(start, end);
+
+		start.setXY(left, bleedBottom + offset);
+		end.setXY(left, bleedBottom + offset + markSize);
+		painter->drawLine(start, end);
+	}
 	// Bottom Right
-	start.setXY(bleedRight + offset, bottom);
-	end.setXY  (bleedRight + offset + markSize, bottom);
-	painter->drawLine(start, end);
-	start.setXY(right, bleedBottom + offset);
-	end.setXY  (right, bleedBottom + offset + markSize);
-	painter->drawLine(start, end);
+	if (bleedBottom > 0.0 && bleedRight > 0.0)
+	{
+		start.setXY(bleedRight + offset, bottom);
+		end.setXY(bleedRight + offset + markSize, bottom);
+		painter->drawLine(start, end);
+
+		start.setXY(right, bleedBottom + offset);
+		end.setXY(right, bleedBottom + offset + markSize);
+		painter->drawLine(start, end);
+	}
 }
 
 void ScPageOutput::drawRegistrationCross(ScPainterExBase* painter)
