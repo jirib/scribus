@@ -14,39 +14,10 @@
     <ClCompile Include="..\..\..\scribus\third_party\zip\scribus_zip.cpp">
       <Filter>Sources Files</Filter>
     </ClCompile>
-    <ClCompile Include="..\..\..\scribus\third_party\zip\unzip.cpp">
-      <Filter>Sources Files</Filter>
-    </ClCompile>
-    <ClCompile Include="..\..\..\scribus\third_party\zip\zip.cpp">
-      <Filter>Sources Files</Filter>
-    </ClCompile>
-    <ClCompile Include="..\..\..\scribus\third_party\zip\zipglobal.cpp">
-      <Filter>Sources Files</Filter>
-    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\..\..\scribus\third_party\zip\scribus_zip.h">
       <Filter>Header Files</Filter>
     </ClInclude>
-    <ClInclude Include="..\..\..\scribus\third_party\zip\unzip.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\..\scribus\third_party\zip\zip.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\..\scribus\third_party\zip\zipentry_p.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-    <ClInclude Include="..\..\..\scribus\third_party\zip\zipglobal.h">
-      <Filter>Header Files</Filter>
-    </ClInclude>
-  </ItemGroup>
-  <ItemGroup>
-    <moc Include="..\..\..\scribus\third_party\zip\unzip_p.h">
-      <Filter>Header Files</Filter>
-    </moc>
-    <moc Include="..\..\..\scribus\third_party\zip\zip_p.h">
-      <Filter>Header Files</Filter>
-    </moc>
   </ItemGroup>
 </Project>

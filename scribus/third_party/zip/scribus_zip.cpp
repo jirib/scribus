@@ -19,117 +19,133 @@ for which a new license (GPL+exception) is in place.
 	email                : Franz.Schmid@altmuehlnet.de
  ***************************************************************************/
 
-#include "zip.h"
-#include "unzip.h"
 #include "scribus_zip.h"
-#include "util.h"
-#include "scpaths.h"
+
+#if __has_include(<quazip/quazip.h>)
+#include <quazip/quazip.h>
+#include <quazip/quazipfile.h>
+#include <quazip/JlCompress.h>
+#else
+#include <quazip.h>
+#include <quazipfile.h>
+#include <JlCompress.h>
+#endif
 
 ScZipHandler::ScZipHandler(bool forWrite)
+	: m_forWrite(forWrite)
 {
-	if (forWrite)
-		m_zi = new Zip();
-	else
-		m_uz = new UnZip();
 }
 
 ScZipHandler::~ScZipHandler()
 {
-	if (m_uz && m_uz->isOpen())
-		m_uz->closeArchive();
-	if (m_zi && m_zi->isOpen())
-		m_zi->closeArchive();
-	delete m_uz;
-	delete m_zi;
+	close();
 }
 
 bool ScZipHandler::open(const QString& fileName)
 {
-	bool retVal = false;
-	if (m_uz != nullptr)
-	{
-		UnZip::ErrorCode ec = m_uz->openArchive(fileName);
-		retVal = (ec == UnZip::Ok);
-	}
-	if (m_zi != nullptr)
-	{
-		Zip::ErrorCode ec = m_zi->createArchive(fileName);
-		retVal = (ec == Zip::Ok);
-	}
-	return retVal;
+	close();
+	m_fileName = fileName;
+	m_zip = std::make_unique<QuaZip>(fileName);
+	if (m_forWrite)
+		return m_zip->open(QuaZip::mdCreate);
+	return m_zip->open(QuaZip::mdUnzip);
 }
 
 bool ScZipHandler::close()
 {
-	bool retVal = false;
-	if (m_uz != nullptr)
+	if (m_zip && m_zip->isOpen())
 	{
-		m_uz->closeArchive();
-		retVal = true;
+		m_zip->close();
+		return (m_zip->getZipError() == UNZ_OK);
 	}
-	if (m_zi != nullptr)
-	{
-		Zip::ErrorCode ec = m_zi->closeArchive();
-		retVal = (ec == Zip::Ok);
-	}
-	return retVal;
+	return true;
 }
 
 bool ScZipHandler::contains(const QString& fileName) const
 {
-	if (m_uz == nullptr)
+	if (!m_zip || !m_zip->isOpen())
 		return false;
-	return m_uz->contains(fileName);
+	return m_zip->getFileNameList().contains(fileName);
 }
 
 bool ScZipHandler::read(const QString& fileName, QByteArray &buf)
 {
-	if (m_uz == nullptr)
+	if (!m_zip || !m_zip->isOpen())
 		return false;
-	QByteArray byteArray;
-	QBuffer buffer(&byteArray);
-	buffer.open(QIODevice::WriteOnly);
-	UnZip::ErrorCode ec = m_uz->extractFile(fileName, &buffer);
-	bool retVal = (ec == UnZip::Ok);
-	if (retVal)
-		buf = byteArray;
-	return retVal;
+	if (!m_zip->setCurrentFile(fileName))
+		return false;
+	QuaZipFile file(m_zip.get());
+	if (!file.open(QIODevice::ReadOnly))
+		return false;
+	buf = file.readAll();
+	file.close();
+	return true;
 }
 
 bool ScZipHandler::write(const QString& dirName)
 {
-	if (m_zi == nullptr)
+	if (!m_forWrite || m_fileName.isEmpty())
 		return false;
-	Zip::ErrorCode ec = m_zi->addDirectory(dirName, "", Zip::IgnoreRoot);
-	return (ec == Zip::Ok);
+	close();
+	// The default filters of compressDir() skip hidden files, but packages such
+	// as XPS/ODF rely on entries like "_rels/.rels" being present.
+	return JlCompress::compressDir(m_fileName, dirName, true, QDir::Files | QDir::Hidden);
 }
 
 bool ScZipHandler::extract(const QString& name, const QString& path, ExtractionOption eo)
 {
-	if (m_uz == nullptr)
+	if (!m_zip || !m_zip->isOpen())
 		return false;
-	bool retVal = false;
-	QString pwd(QDir::currentPath());
-	QString outDir;
-	if (path.isNull())
-		outDir = ScPaths::tempFileDir();
-	else
-		outDir=path;
-	QFile f(outDir);
-	QFileInfo fi(f);
+
+	QString outDir = path.isEmpty() ? QDir::tempPath() : path;
+	QDir().mkpath(outDir);
+
+	QFileInfo fi(outDir);
 	if (!fi.isWritable())
-		outDir = ScPaths::applicationDataDir();
-	QDir::setCurrent(outDir);
-	UnZip::ErrorCode ec = m_uz->extractFile(name, outDir, static_cast<UnZip::ExtractionOption>(eo));
-	retVal = (ec == UnZip::Ok);
-	QDir::setCurrent(pwd);
-	return retVal;
+		outDir = QDir::tempPath();
+
+	if (!m_zip->setCurrentFile(name))
+		return false;
+
+	QDir dir(outDir);
+	if (name.endsWith('/'))
+	{
+		// Directory entries have no payload. Keep the old behaviour: skip them
+		// with SkipPaths, and create them with ExtractPaths.
+		if (eo == SkipPaths)
+			return true;
+		return QDir().mkpath(dir.filePath(name));
+	}
+
+	QString destFile;
+	if (eo == SkipPaths)
+		destFile = dir.filePath(QFileInfo(name).fileName());
+	else
+		destFile = dir.filePath(name);
+
+	QFileInfo destFi(destFile);
+	QDir().mkpath(destFi.absolutePath());
+
+	QuaZipFile inFile(m_zip.get());
+	if (!inFile.open(QIODevice::ReadOnly))
+		return false;
+
+	QFile outFile(destFile);
+	if (!outFile.open(QIODevice::WriteOnly))
+	{
+		inFile.close();
+		return false;
+	}
+
+	outFile.write(inFile.readAll());
+	outFile.close();
+	inFile.close();
+	return true;
 }
 
 QStringList ScZipHandler::files() const
 {
-	QStringList retVal;
-	if (m_uz != nullptr)
-		retVal = m_uz->fileList();
-	return retVal;
+	if (!m_zip || !m_zip->isOpen())
+		return QStringList();
+	return m_zip->getFileNameList();
 }

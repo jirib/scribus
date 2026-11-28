@@ -22,8 +22,9 @@ for which a new license (GPL+exception) is in place.
 #define SCZIPHANDLER_H
 
 #include <QtCore>
-class Zip;
-class UnZip;
+#include <memory>
+
+class QuaZip;
 
 class ScZipHandler
 {
@@ -48,8 +49,9 @@ class ScZipHandler
 		QStringList files() const;
 
 	private:
-		UnZip* m_uz { nullptr };
-		Zip* m_zi { nullptr };
+		bool m_forWrite { false };
+		QString m_fileName;
+		std::unique_ptr<QuaZip> m_zip;
 };
 
 #endif

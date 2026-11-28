@@ -882,12 +882,6 @@ HEADERS += scribus/actionmanager.h \
            scribus/third_party/wpg/WPGXParser.h \
            scribus/third_party/wpg/WPXStream.h \
            scribus/third_party/zip/scribus_zip.h \
-           scribus/third_party/zip/unzip.h \
-           scribus/third_party/zip/unzip_p.h \
-           scribus/third_party/zip/zip.h \
-           scribus/third_party/zip/zip_p.h \
-           scribus/third_party/zip/zipentry_p.h \
-           scribus/third_party/zip/zipglobal.h \
            scribus/tt/simpletreemodel/treeitem.h \
            scribus/tt/simpletreemodel/treemodel.h \
            scribus/ui/colorpicker/colorpicker.h \
@@ -2081,9 +2075,6 @@ SOURCES += scribus/actionmanager.cpp \
            scribus/third_party/wpg/WPGString.cpp \
            scribus/third_party/wpg/WPGXParser.cpp \
            scribus/third_party/zip/scribus_zip.cpp \
-           scribus/third_party/zip/unzip.cpp \
-           scribus/third_party/zip/zip.cpp \
-           scribus/third_party/zip/zipglobal.cpp \
            scribus/tt/simpletreemodel/treeitem.cpp \
            scribus/tt/simpletreemodel/treemodel.cpp \
            scribus/ui/colorpicker/colorpicker.cpp \

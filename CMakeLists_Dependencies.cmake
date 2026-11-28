@@ -262,6 +262,11 @@ else()
 endif()
 #>>HUNSPELL for Spelling support
 
+#<<QuaZip for ZIP archive handling
+find_package(QuaZip-Qt6 REQUIRED)
+message(STATUS "QuaZip-Qt6 Found OK (${QuaZip-Qt6_VERSION})")
+#>>QuaZip for ZIP archive handling
+
 
 
 #<<Boost for 2Geom Tools

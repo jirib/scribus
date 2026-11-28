@@ -1,3 +1,5 @@
+find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Test)
+
 include_directories(
 ${CMAKE_SOURCE_DIR}
 ${CMAKE_SOURCE_DIR}/scribus
@@ -9,6 +11,7 @@ ${SCRIBUS_AUTOGEN_INCLUDE_PATH}
 set(SCRIBUS_TEST_SOURCES
 runtests.cpp
 #testIndex.cpp
+testScZipHandler.cpp
 testStoryText.cpp
 )
 
@@ -23,13 +26,15 @@ set_target_properties(${SCRIBUS_TESTS_LIB}
   COMPILE_FLAGS -DCOMPILE_SCRIBUS_MAIN_APP
   )
 
+target_link_libraries(${SCRIBUS_TESTS_LIB} PRIVATE Qt6::Test)
+
 
 # Regular unit tests below.
 #
 # These tests are built as standalone executables and are run using "make test"
 #
 
-set(TESTS_LIBRARIES ${QT_QTTEST_LIBRARY} ${QT_LIBRARIES})
+set(TESTS_LIBRARIES Qt6::Test ${QT_LIBRARIES})
 
 # Unit tests for CellArea
 set(CELLAREATESTS_SOURCES cellareatests.cpp ../cellarea.cpp)
