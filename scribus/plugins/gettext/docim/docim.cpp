@@ -10,8 +10,10 @@ for which a new license (GPL+exception) is in place.
 
 #include <QObject>
 #include <QByteArray>
+#include <QFileInfo>
 #include <QMessageBox>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QString>
 #include <QStringList>
 #include <QTextCodec>
@@ -22,28 +24,33 @@ for which a new license (GPL+exception) is in place.
 #include "scribusstructs.h"
 #include "ui/scmessagebox.h"
 
+namespace {
+
+struct AntiwordExecutable
+{
+	QString path;
+	bool bundled;
+};
+
+AntiwordExecutable antiwordExecutable()
+{
+	static const AntiwordExecutable result = []() -> AntiwordExecutable {
+#if defined(Q_OS_WIN32)
+		const QString bundled = ScPaths::instance().libDir() + "tools/antiword/antiword.exe";
+		const QFileInfo bundledInfo(bundled);
+		if (bundledInfo.isFile() && bundledInfo.isExecutable())
+			return { bundled, true };
+#endif
+		return { QStandardPaths::findExecutable("antiword"), false };
+	}();
+	return result;
+}
+
+} // namespace
+
 bool hasAntiword()
 {
-	static bool searched = false, found = false;
-	if (searched) // searched already in this run
-		return found;
-
-	QProcess *test = new QProcess();
-	QString exename("antiword");
-#if defined(_WIN32)
-	exename = ScPaths::instance().libDir() + "tools/antiword/antiword.exe";
-#endif
-	test->start(exename, QStringList());
-	if (test->waitForStarted())
-	{
-		found = true;
-		test->terminate();
-		std::this_thread::sleep_for(std::chrono::milliseconds(5));
-		test->kill();
-	}
-	delete test;
-	searched = true;
-	return found;
+	return !antiwordExecutable().path.isEmpty();
 }
 
 QString FileFormatName()
@@ -85,19 +92,22 @@ DocIm::DocIm(const QString& fname, const QString& enc, bool textO, gtWriter *w) 
 	errorBuffer.open(QIODevice::WriteOnly);
 
 	proc = new QProcess();
-	QString exename("antiword");
+	const AntiwordExecutable antiword = antiwordExecutable();
+	QString exename = antiword.path;
 #if defined(Q_OS_WIN32)
-	exename = ScPaths::instance().libDir() + "tools/antiword/antiword.exe";
-	QString homeDir =  QDir::toNativeSeparators(ScPaths::instance().libDir() + "tools");
-	proc->setWorkingDirectory( ScPaths::instance().libDir() + "tools/antiword/" );
-	proc->setEnvironment( QStringList() << QString("HOME=%1").arg(homeDir));
+	if (antiword.bundled)
+	{
+		QString homeDir = QDir::toNativeSeparators(ScPaths::instance().libDir() + "tools");
+		proc->setWorkingDirectory(ScPaths::instance().libDir() + "tools/antiword/");
+		proc->setEnvironment(QStringList() << QString("HOME=%1").arg(homeDir));
+	}
 #endif
 
 	QStringList args;
 	args << "-t" << "-w 0";
 #if defined(Q_OS_WIN32)
 	// #10258 : use UTF-8 whenever possible
-	if (QFile::exists(ScPaths::instance().libDir() + "tools/antiword/UTF-8.txt"))
+	if (antiword.bundled && QFile::exists(ScPaths::instance().libDir() + "tools/antiword/UTF-8.txt"))
 		args << "-m" << "UTF-8.txt";
 #endif
 	args  << QDir::toNativeSeparators(filename);
@@ -163,7 +173,7 @@ void DocIm::write()
 
 #if defined(Q_OS_WIN32)
 	// #10258 : use UTF-8 whenever possible
-	if (QFile::exists(ScPaths::instance().libDir() + "tools/antiword/UTF-8.txt"))
+	if (antiwordExecutable().bundled && QFile::exists(ScPaths::instance().libDir() + "tools/antiword/UTF-8.txt"))
 		codec = QTextCodec::codecForName("UTF-8");
 #endif
 
