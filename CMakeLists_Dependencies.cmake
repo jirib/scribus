@@ -120,6 +120,11 @@ add_definitions(${Qt6Svg_DEFINITIONS})
 message(STATUS "Qt Version Found: ${Qt6Widgets_VERSION}")
 set(QT_VERSION_MAJOR 6)
 
+if(WITH_TESTS)
+	find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Test)
+	set(QT_QTTEST_LIBRARY Qt${QT_VERSION_MAJOR}::Test)
+endif()
+
 #<<PNG
 if (WIN32)
 	# On win32 we can use Qt's zlib and libpng, so we use some

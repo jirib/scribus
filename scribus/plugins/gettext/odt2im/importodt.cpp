@@ -11,6 +11,7 @@ for which a new license (GPL+exception) is in place.
 	email                : Franz.Schmid@altmuehlnet.de
  ***************************************************************************/
 #include "importodt.h"
+#include "odtstyleutils.h"
 
 #include <QApplication>
 #include <QByteArray>
@@ -673,34 +674,8 @@ bool ODTIm::parseDocReferenceXML(const QDomDocument &designMapDom)
 
 bool ODTIm::findNamedParagraphStyle(const QString& styleName, QString& sourceStyleName, QString& importedStyleName) const
 {
-	sourceStyleName.clear();
-	importedStyleName.clear();
-
-	QString currentName = styleName;
-	for (auto remaining = m_Styles.size(); remaining > 0 && !currentName.isEmpty(); --remaining)
-	{
-		auto styleIt = m_Styles.constFind(currentName);
-		if (styleIt == m_Styles.constEnd())
-			break;
-
-		const DrawStyle& style = styleIt.value();
-		if (style.styleOrigin.valid && style.styleType.valid
-			&& style.styleOrigin.value == "styles"
-			&& style.styleType.value == "paragraph")
-		{
-			sourceStyleName = currentName;
-			importedStyleName = style.displayName.valid ? style.displayName.value : currentName;
-			if (m_prefixName)
-				importedStyleName.prepend(m_item->itemName() + "_");
-			return true;
-		}
-
-		if (!style.parentStyle.valid)
-			break;
-		currentName = style.parentStyle.value;
-	}
-
-	return false;
+	return odtNamedParentStyle(m_Styles, styleName, "paragraph", sourceStyleName, importedStyleName,
+	                           m_prefixName ? m_item->itemName() + "_" : QString());
 }
 
 void ODTIm::parseTextSpan(const QDomElement &elem, PageItem* item, const ParagraphStyle &tmpStyle, const CharStyle &tmpCStyle, const ObjStyleODT &tmpOStyle, int &posC)
@@ -715,27 +690,10 @@ void ODTIm::parseTextSpan(const QDomElement &elem, PageItem* item, const Paragra
 	if (!textStyleName.isEmpty())
 	{
 		resolveStyle(odtStyle, textStyleName);
-		if (m_Styles.contains(textStyleName))
-		{
-			DrawStyle currStyle = m_Styles[textStyleName];
-			if (currStyle.styleOrigin.value == "styles")
-			{
-				QString charStyleName;
-				if (m_prefixName)
-				{
-					charStyleName = m_item->itemName() + "_" + textStyleName;
-					if (currStyle.displayName.valid)
-						charStyleName = m_item->itemName() + "_" + currStyle.displayName.value;
-				}
-				else
-				{
-					charStyleName = textStyleName;
-					if (currStyle.displayName.valid)
-						charStyleName = currStyle.displayName.value;
-				}
-				cStyle.setParent(charStyleName);
-			}
-		}
+		const QString charStyleName = odtNamedParentStyleName(m_Styles, textStyleName, "text",
+		                                                      m_prefixName ? m_item->itemName() + "_" : QString());
+		if (!charStyleName.isEmpty())
+			cStyle.setParent(charStyleName);
 		m_textStylesStack.push(textStyleName);
 	}
 	
@@ -791,6 +749,10 @@ void ODTIm::parseTextHyperlink(const QDomElement &elem, PageItem* item, const Pa
 	if (!textStyleName.isEmpty())
 	{
 		resolveStyle(odtStyle, textStyleName);
+		const QString charStyleName = odtNamedParentStyleName(m_Styles, textStyleName, "text",
+		                                                      m_prefixName ? m_item->itemName() + "_" : QString());
+		if (!charStyleName.isEmpty())
+			cStyle.setParent(charStyleName);
 		m_textStylesStack.push(textStyleName);
 	}
 	

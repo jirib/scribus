@@ -1,6 +1,7 @@
 include_directories(
 ${CMAKE_SOURCE_DIR}
 ${CMAKE_SOURCE_DIR}/scribus
+${CMAKE_SOURCE_DIR}/scribus/plugins/gettext/odt2im
 ${FREETYPE_INCLUDE_DIRS}
 ${SCRIBUS_AUTOGEN_INCLUDE_PATH}
 ..
@@ -9,6 +10,7 @@ ${SCRIBUS_AUTOGEN_INCLUDE_PATH}
 set(SCRIBUS_TEST_SOURCES
 runtests.cpp
 #testIndex.cpp
+testOdtStyleUtils.cpp
 testStoryText.cpp
 )
 
@@ -36,4 +38,12 @@ set(CELLAREATESTS_SOURCES cellareatests.cpp ../cellarea.cpp)
 add_executable(cellareatests ${CELLAREATESTS_SOURCES})
 target_link_libraries(cellareatests ${TESTS_LIBRARIES})
 add_test(NAME cellareatests COMMAND cellareatests)
+
+
+# Unit tests for OdtStyleUtils
+set(ODTSTYLEUTILS_SOURCES testOdtStyleUtils.cpp)
+add_executable(odtstyleutilstests ${ODTSTYLEUTILS_SOURCES})
+set_target_properties(odtstyleutilstests PROPERTIES COMPILE_DEFINITIONS STANDALONE_UNIT_TEST)
+target_link_libraries(odtstyleutilstests ${TESTS_LIBRARIES} Qt${QT_VERSION_MAJOR}::Xml)
+add_test(NAME odtstyleutilstests COMMAND odtstyleutilstests)
 

@@ -5,6 +5,7 @@ include_directories(
 
 set(ODT_IM_PLUGIN_SOURCES
 	importodt.cpp
+	odtstyleutils.h
 )
 
 set(SCRIBUS_ODT_IM_PLUGIN "odtimplugin")
