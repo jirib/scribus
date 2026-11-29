@@ -1,6 +1,7 @@
 include_directories(
 ${CMAKE_SOURCE_DIR}
 ${CMAKE_SOURCE_DIR}/scribus
+${CMAKE_SOURCE_DIR}/scribus/plugins/gettext/docxim
 ${FREETYPE_INCLUDE_DIRS}
 ${SCRIBUS_AUTOGEN_INCLUDE_PATH}
 ..
@@ -9,6 +10,7 @@ ${SCRIBUS_AUTOGEN_INCLUDE_PATH}
 set(SCRIBUS_TEST_SOURCES
 runtests.cpp
 #testIndex.cpp
+testDocxStyleUtils.cpp
 testStoryText.cpp
 )
 
@@ -37,3 +39,10 @@ add_executable(cellareatests ${CELLAREATESTS_SOURCES})
 target_link_libraries(cellareatests ${TESTS_LIBRARIES})
 add_test(NAME cellareatests COMMAND cellareatests)
 
+
+# Unit tests for DocxStyleUtils
+set(DOCXSTYLEUTILS_SOURCES testDocxStyleUtils.cpp)
+add_executable(docxstyleutilstests ${DOCXSTYLEUTILS_SOURCES})
+set_target_properties(docxstyleutilstests PROPERTIES COMPILE_DEFINITIONS STANDALONE_UNIT_TEST)
+target_link_libraries(docxstyleutilstests ${TESTS_LIBRARIES} Qt6::Xml)
+add_test(NAME docxstyleutilstests COMMAND docxstyleutilstests)

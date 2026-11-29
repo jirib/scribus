@@ -11,6 +11,7 @@ for which a new license (GPL+exception) is in place.
 	email                : Franz.Schmid@altmuehlnet.de
  ***************************************************************************/
 #include "docxim.h"
+#include "docxstyleutils.h"
 
 #include <QApplication>
 #include <QByteArray>
@@ -89,27 +90,37 @@ void DocXIm::parseContentTypes()
 	QDomElement docElem = designMapDom.documentElement();
 	for (QDomElement drawPag = docElem.firstChildElement(); !drawPag.isNull(); drawPag = drawPag.nextSiblingElement())
 	{
-		if (drawPag.tagName() == "Override")
+		if (drawPag.tagName() != "Override")
+			continue;
+
+		const QString contentTyp = drawPag.attribute("ContentType");
+		QString partName = drawPag.attribute("PartName");
+		if (partName.startsWith("/"))
+			partName.remove(0, 1);
+
+		if (contentTyp == "application/vnd.openxmlformats-officedocument.theme+xml")
 		{
-			QString contentTyp = drawPag.attribute("ContentType");
-			if (contentTyp == "application/vnd.openxmlformats-officedocument.theme+xml")
-			{
-				themePart = drawPag.attribute("PartName");
-				if (themePart.startsWith("/"))
-					themePart.remove(0, 1);
-			}
-			else if (contentTyp == "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml")
-			{
-				docPart = drawPag.attribute("PartName");
-				if (docPart.startsWith("/"))
-					docPart.remove(0, 1);
-			}
-			else if (contentTyp == "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml")
-			{
-				stylePart = drawPag.attribute("PartName");
-				if (stylePart.startsWith("/"))
-					stylePart.remove(0, 1);
-			}
+			themePart = partName;
+		}
+		else if (contentTyp == "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml")
+		{
+			docPart = partName;
+			if (!styleUseParts.contains(partName))
+				styleUseParts.append(partName);
+		}
+		else if (contentTyp == "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml")
+		{
+			stylePart = partName;
+		}
+		else if (contentTyp == "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml"
+		         || contentTyp == "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml"
+		         || contentTyp == "application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"
+		         || contentTyp == "application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"
+		         || contentTyp == "application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"
+		         || contentTyp == "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml")
+		{
+			if (!styleUseParts.contains(partName))
+				styleUseParts.append(partName);
 		}
 	}
 }
@@ -157,6 +168,38 @@ void DocXIm::parseTheme()
 			}
 		}
 	}
+}
+
+void DocXIm::collectUsedStyleIds(QSet<QString>& paragraphIds, QSet<QString>& characterIds) const
+{
+	paragraphIds.clear();
+	characterIds.clear();
+
+	QList<QString> parts = styleUseParts;
+	if (parts.isEmpty() && !docPart.isEmpty())
+		parts.append(docPart);
+
+	DocxUsedStyleIds allUsedIds;
+	for (const QString& part : parts)
+	{
+		QByteArray xmlData;
+		QDomDocument documentDom;
+		if (!m_zip->read(part, xmlData))
+			continue;
+
+		QDomDocument::ParseOptions parseOptions = QDomDocument::ParseOption::PreserveSpacingOnlyNodes;
+		QDomDocument::ParseResult parseResult = documentDom.setContent(xmlData, parseOptions);
+		if (!parseResult)
+		{
+			qDebug() << "Error loading File" << part << parseResult.errorMessage << "at Line" << parseResult.errorLine << "Column" << parseResult.errorColumn;
+			continue;
+		}
+
+		docxMergeUsedStyleIds(allUsedIds, docxCollectUsedStyleIds(documentDom));
+	}
+
+	paragraphIds = allUsedIds.paragraph;
+	characterIds = allUsedIds.character;
 }
 
 void DocXIm::parseStyles()
@@ -210,81 +253,195 @@ void DocXIm::parseStyles()
 				}
 			}
 		}
-		else if (drawPag.tagName() == "w:style")
+	}
+
+	QList<DocxStyleEntry> rawParaStyles;
+	QHash<QString, QString> paraParentMap;
+	QString defaultParaStyleId;
+
+	QList<DocxStyleEntry> rawCharStyles;
+	QHash<QString, QString> charParentMap;
+
+	for (QDomElement drawPag = docElem.firstChildElement(); !drawPag.isNull(); drawPag = drawPag.nextSiblingElement())
+	{
+		if (drawPag.tagName() == "w:style")
 		{
-			if (drawPag.attribute("w:type") == "paragraph")
+			QString type = drawPag.attribute("w:type");
+			QString styleId = drawPag.attribute("w:styleId");
+			if (styleId.isEmpty())
+				continue;
+
+			QDomElement nam = drawPag.firstChildElement("w:name");
+			QString rawName = nam.isNull() ? styleId : nam.attribute("w:val");
+			if (rawName.isEmpty())
+				rawName = styleId;
+
+			QDomElement basedOnElem = drawPag.firstChildElement("w:basedOn");
+			QString basedOn = basedOnElem.isNull() ? QString() : basedOnElem.attribute("w:val");
+
+			bool isDef = docxIsDefaultStyle(drawPag);
+
+			if (type == "paragraph")
 			{
-				QDomElement nam = drawPag.firstChildElement("w:name");
-				if (!nam.isNull())
-				{
-					if (m_prefixName)
-						paraStyleIDToNameMap.insert(drawPag.attribute("w:styleId"), m_item->itemName() + "_" + nam.attribute("w:val"));
-					else
-						paraStyleIDToNameMap.insert(drawPag.attribute("w:styleId"), nam.attribute("w:val"));
-					ParagraphStyle newStyle;
-					newStyle = defaultParagraphStyle;
-					if (m_prefixName)
-						newStyle.setName(m_item->itemName() + "_" + nam.attribute("w:val"));
-					else
-						newStyle.setName(nam.attribute("w:val"));
-					for (QDomElement spf = drawPag.firstChildElement(); !spf.isNull(); spf = spf.nextSiblingElement())
-					{
-						if (spf.tagName() == "w:basedOn")
-						{
-							QString parentN = spf.attribute("w:val");
-							if (paraStyleIDToNameMap.contains(parentN))
-							{
-								parentN = paraStyleIDToNameMap[parentN];
-								if (m_Doc->paragraphStyles().contains(parentN))
-									newStyle.setParent(parentN);
-							}
-						}
-						else if (spf.tagName() == "w:rPr")
-							parseCharProps(spf, newStyle);
-						else if (spf.tagName() == "w:pPr")
-							parseParaProps(spf, newStyle);
-					}
-					StyleSet<ParagraphStyle>tmp;
-					tmp.create(newStyle);
-					m_Doc->redefineStyles(tmp, false);
-				}
+				QString importedName = docxImportedStyleName(styleId, rawName, m_prefixName, m_item->itemName());
+				paraStyleIDToNameMap.insert(styleId, importedName);
+				paraParentMap.insert(styleId, basedOn);
+				rawParaStyles.append({ styleId, rawName, basedOn, isDef, drawPag });
+				if (isDef && defaultParaStyleId.isEmpty())
+					defaultParaStyleId = styleId;
 			}
-			else if (drawPag.attribute("w:type") == "character")
+			else if (type == "character")
 			{
-				QDomElement nam = drawPag.firstChildElement("w:name");
-				if (!nam.isNull())
+				QString importedName = docxImportedStyleName(styleId, rawName, m_prefixName, m_item->itemName());
+				charStyleIDToNameMap.insert(styleId, importedName);
+				charParentMap.insert(styleId, basedOn);
+				rawCharStyles.append({ styleId, rawName, basedOn, isDef, drawPag });
+			}
+		}
+	}
+
+	if (defaultParaStyleId.isEmpty() && paraStyleIDToNameMap.contains("Normal"))
+		defaultParaStyleId = "Normal";
+	defaultParaStyleID = defaultParaStyleId;
+
+	QHash<QString, DocxStyleEntry> paraEntriesById;
+	for (const auto& entry : rawParaStyles)
+		paraEntriesById.insert(entry.styleId, entry);
+
+	QHash<QString, DocxStyleEntry> charEntriesById;
+	for (const auto& entry : rawCharStyles)
+		charEntriesById.insert(entry.styleId, entry);
+
+	QSet<QString> usedParaIds;
+	QSet<QString> usedCharIds;
+	collectUsedStyleIds(usedParaIds, usedCharIds);
+
+	if (!defaultParaStyleId.isEmpty())
+		usedParaIds.insert(defaultParaStyleId);
+	QSet<QString> neededParaIds = docxStyleClosure(paraParentMap, usedParaIds);
+
+	QSet<QString> neededCharIds = docxStyleClosure(charParentMap, usedCharIds);
+
+	// Character styles referenced only from a kept style definition must also be kept.
+	for (const QString& styleId : neededParaIds)
+	{
+		auto paraIt = paraEntriesById.constFind(styleId);
+		if (paraIt != paraEntriesById.constEnd())
+			neededCharIds.unite(docxReferencedCharStyleIds(paraIt->element));
+	}
+
+	QSet<QString> scannedCharIds;
+	bool foundMoreCharRefs = false;
+	do
+	{
+		neededCharIds = docxStyleClosure(charParentMap, neededCharIds);
+		foundMoreCharRefs = false;
+		for (const QString& styleId : neededCharIds.values())
+		{
+			if (scannedCharIds.contains(styleId))
+				continue;
+			scannedCharIds.insert(styleId);
+
+			auto charIt = charEntriesById.constFind(styleId);
+			if (charIt == charEntriesById.constEnd())
+				continue;
+			const QSet<QString> refs = docxReferencedCharStyleIds(charIt->element);
+			for (const QString& ref : refs)
+			{
+				if (!neededCharIds.contains(ref))
 				{
-					if (m_prefixName)
-						charStyleIDToNameMap.insert(drawPag.attribute("w:styleId"), m_item->itemName() + "_" + nam.attribute("w:val"));
-					else
-						charStyleIDToNameMap.insert(drawPag.attribute("w:styleId"), nam.attribute("w:val"));
-					CharStyle newStyle;
-					newStyle = defaultCharacterStyle;
-					if (m_prefixName)
-						newStyle.setName(m_item->itemName() + "_" + nam.attribute("w:val"));
-					else
-						newStyle.setName(nam.attribute("w:val"));
-					for (QDomElement spf = drawPag.firstChildElement(); !spf.isNull(); spf = spf.nextSiblingElement())
-					{
-						if (spf.tagName() == "w:basedOn")
-						{
-							QString parentN = spf.attribute("w:val");
-							if (charStyleIDToNameMap.contains(parentN))
-							{
-								parentN = charStyleIDToNameMap[parentN];
-								if (m_Doc->charStyles().contains(parentN))
-									newStyle.setParent(parentN);
-							}
-						}
-						else if (spf.tagName() == "w:rPr")
-							parseCharProps(spf, newStyle);
-					}
-					StyleSet<CharStyle>tmp;
-					tmp.create(newStyle);
-					m_Doc->redefineCharStyles(tmp, false);
+					neededCharIds.insert(ref);
+					foundMoreCharRefs = true;
 				}
 			}
 		}
+	}
+	while (foundMoreCharRefs);
+
+	const QList<QString> sortedParaIds = docxSortStylesTopologically(paraParentMap, neededParaIds);
+	for (const QString& styleId : sortedParaIds)
+	{
+		if (!paraEntriesById.contains(styleId))
+			continue;
+		const DocxStyleEntry& entry = paraEntriesById[styleId];
+		QString importedName = paraStyleIDToNameMap.value(styleId);
+
+		ParagraphStyle newStyle;
+		newStyle.setName(importedName);
+
+		QString parentName;
+		if (!docxIsRootStyle(entry.basedOn, paraStyleIDToNameMap))
+		{
+			QString candidateParent = paraStyleIDToNameMap.value(entry.basedOn);
+			if (m_Doc->paragraphStyles().contains(candidateParent))
+				parentName = candidateParent;
+		}
+
+		if (!parentName.isEmpty())
+		{
+			newStyle.setParent(parentName);
+		}
+		else
+		{
+			// Root style without basedOn (e.g. Normal in Word).
+			// In Word, root styles inherit from docDefaults.
+			newStyle = defaultParagraphStyle;
+			newStyle.setName(importedName);
+		}
+
+		for (QDomElement spf = entry.element.firstChildElement(); !spf.isNull(); spf = spf.nextSiblingElement())
+		{
+			if (spf.tagName() == "w:rPr")
+				parseCharProps(spf, newStyle);
+			else if (spf.tagName() == "w:pPr")
+				parseParaProps(spf, newStyle);
+		}
+
+		StyleSet<ParagraphStyle> tmp;
+		tmp.create(newStyle);
+		m_Doc->redefineStyles(tmp, false);
+	}
+
+	const QList<QString> sortedCharIds = docxSortStylesTopologically(charParentMap, neededCharIds);
+	for (const QString& styleId : sortedCharIds)
+	{
+		if (!charEntriesById.contains(styleId))
+			continue;
+		const DocxStyleEntry& entry = charEntriesById[styleId];
+		QString importedName = charStyleIDToNameMap.value(styleId);
+
+		CharStyle newStyle;
+		newStyle.setName(importedName);
+
+		QString parentName;
+		if (!docxIsRootStyle(entry.basedOn, charStyleIDToNameMap))
+		{
+			QString candidateParent = charStyleIDToNameMap.value(entry.basedOn);
+			if (m_Doc->charStyles().contains(candidateParent))
+				parentName = candidateParent;
+		}
+
+		if (!parentName.isEmpty())
+		{
+			newStyle.setParent(parentName);
+		}
+		else
+		{
+			// A character style without basedOn is layered over the paragraph text,
+			// so it must not pin docDefaults as direct font/size properties.
+			newStyle.setParent(CommonStrings::DefaultCharacterStyle);
+			newStyle.setName(importedName);
+		}
+
+		for (QDomElement spf = entry.element.firstChildElement(); !spf.isNull(); spf = spf.nextSiblingElement())
+		{
+			if (spf.tagName() == "w:rPr")
+				parseCharProps(spf, newStyle);
+		}
+
+		StyleSet<CharStyle> tmp;
+		tmp.create(newStyle);
+		m_Doc->redefineCharStyles(tmp, false);
 	}
 }
 
@@ -312,7 +469,16 @@ void DocXIm::parseStyledText(PageItem *textItem)
 		textItem->itemText.clear();
 		textItem->itemText.setDefaultStyle(newStyle);
 	}
-	textItem->itemText.setDefaultStyle(defaultParagraphStyle);
+	if (!defaultParaStyleID.isEmpty() && paraStyleIDToNameMap.contains(defaultParaStyleID))
+	{
+		ParagraphStyle defStyle;
+		defStyle.setParent(paraStyleIDToNameMap[defaultParaStyleID]);
+		textItem->itemText.setDefaultStyle(defStyle);
+	}
+	else
+	{
+		textItem->itemText.setDefaultStyle(defaultParagraphStyle);
+	}
 
 	QDomElement docElem = designMapDom.documentElement();
 	for (QDomElement drawPag = docElem.firstChildElement(); !drawPag.isNull(); drawPag = drawPag.nextSiblingElement())
@@ -323,9 +489,16 @@ void DocXIm::parseStyledText(PageItem *textItem)
 			{
 				if (spf.tagName() == "w:p")
 				{
-					currentParagraphStyle = defaultParagraphStyle;
-					bool hasStyle = false;
-					QString currStyleName;
+					if (!defaultParaStyleID.isEmpty() && paraStyleIDToNameMap.contains(defaultParaStyleID))
+					{
+						ParagraphStyle defStyle;
+						defStyle.setParent(paraStyleIDToNameMap[defaultParaStyleID]);
+						currentParagraphStyle = defStyle;
+					}
+					else
+					{
+						currentParagraphStyle = defaultParagraphStyle;
+					}
 					for (QDomElement spr = spf.firstChildElement(); !spr.isNull(); spr = spr.nextSiblingElement())
 					{
 						if (spr.tagName() == "w:pPr")
@@ -339,8 +512,6 @@ void DocXIm::parseStyledText(PageItem *textItem)
 									ParagraphStyle newStyle;
 									newStyle.setParent(paraStyleIDToNameMap[nam]);
 									currentParagraphStyle = newStyle;
-									hasStyle = true;
-									currStyleName = paraStyleIDToNameMap[nam];
 									currentParagraphStyle.charStyle() = newStyle.charStyle();
 								}
 							}
@@ -462,6 +633,17 @@ void DocXIm::parseParaProps(QDomElement &props, ParagraphStyle &pStyle)
 				pStyle.setBackgroundColor(fNam);
 			}
 		}
+		else if (spt.tagName() == "w:framePr")
+		{
+			bool hasDrop = false;
+			int dropLines = 2;
+			if (docxParseDropCap(spt, hasDrop, dropLines))
+			{
+				pStyle.setHasDropCap(hasDrop);
+				if (hasDrop)
+					pStyle.setDropCapLines(dropLines);
+			}
+		}
 	}
 }
 
@@ -509,6 +691,21 @@ void DocXIm::parseCharProps(QDomElement& props, CharStyle& cStyle, const ScFace&
 	bool italicFont = false;
 
 	ScFace currentFace = cStyle.font();
+	if (currentFace.isNone() && !cStyle.parent().isEmpty())
+	{
+		QString parentCStyleName = cStyle.parent();
+		const auto* parentCStyle = dynamic_cast<const CharStyle*>(m_Doc->charStyles().resolve(parentCStyleName));
+		while (parentCStyle)
+		{
+			currentFace = parentCStyle->font();
+			if (!currentFace.isNone())
+				break;
+			parentCStyleName = parentCStyle->parent();
+			if (parentCStyleName.isEmpty())
+				break;
+			parentCStyle = dynamic_cast<const CharStyle*>(m_Doc->charStyles().resolve(parentCStyleName));
+		}
+	}
 	if (currentFace.isNone())
 		currentFace = currFont;
 	boldFont = currentFace.style().contains("Bold");
@@ -521,7 +718,6 @@ void DocXIm::parseCharProps(QDomElement& props, CharStyle& cStyle, const ScFace&
 			QString nam = spc.attribute("w:val");
 			if (charStyleIDToNameMap.contains(nam))
 			{
-				ParagraphStyle newStyle;
 				cStyle.setParent(charStyleIDToNameMap[nam]);
 			}
 		}
@@ -553,15 +749,9 @@ void DocXIm::parseCharProps(QDomElement& props, CharStyle& cStyle, const ScFace&
 				cStyle.setLanguage(langAbbrev);
 		}
 		if (spc.tagName() == "w:b")
-		{
-			QString val = spc.attribute("w:val", "true");
-			boldFont = (val == "true");
-		}
+			boldFont = docxIsTrue(spc.attribute("w:val", "true"));
 		if (spc.tagName() == "w:i")
-		{
-			QString val = spc.attribute("w:val", "true");
-			italicFont = (val == "true");
-		}
+			italicFont = docxIsTrue(spc.attribute("w:val", "true"));
 		if (spc.tagName() == "w:u")
 		{
 			StyleFlag styleEffects;
@@ -577,6 +767,7 @@ void DocXIm::parseCharProps(QDomElement& props, CharStyle& cStyle, const ScFace&
 			{
 				font = getFontName(font);
 				cStyle.setFont(PrefsManager::instance().appPrefs.fontPrefs.AvailFonts[font]);
+				currentFace = cStyle.font();
 			}
 			else
 			{
@@ -587,11 +778,13 @@ void DocXIm::parseCharProps(QDomElement& props, CharStyle& cStyle, const ScFace&
 					{
 						fonta = getFontName(themeFont1);
 						cStyle.setFont(PrefsManager::instance().appPrefs.fontPrefs.AvailFonts[fonta]);
+						currentFace = cStyle.font();
 					}
 					else if (fonta == "majorHAnsi")
 					{
 						fonta = getFontName(themeFont2);
 						cStyle.setFont(PrefsManager::instance().appPrefs.fontPrefs.AvailFonts[fonta]);
+						currentFace = cStyle.font();
 					}
 				}
 			}

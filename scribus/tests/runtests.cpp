@@ -1,5 +1,6 @@
 
 #include <QTest>
+#include "testDocxStyleUtils.h"
 //#include "testGlyphStore.h"
 //#include "testIndex.h"
 #include "testStoryText.h"
@@ -8,6 +9,7 @@
 int RunTests::runTests(int argc, char ** argv)
 { 
 	QList<QObject *> testObjects;
+	testObjects << new TestDocxStyleUtils();
 //	testObjects << new TestGlyphStore();
 	testObjects << new TestStoryText();
 //	testObjects << new TestIndex();

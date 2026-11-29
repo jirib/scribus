@@ -5,6 +5,7 @@ include_directories(
 
 set(DOCX_IM_PLUGIN_SOURCES
 	docxim.cpp
+	docxstyleutils.h
 )
 
 set(SCRIBUS_DOCX_IM_PLUGIN "docximplugin")

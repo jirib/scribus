@@ -22,6 +22,8 @@ for which a new license (GPL+exception) is in place.
 #include <QDomElement>
 #include <QString>
 #include <QHash>
+#include <QList>
+#include <QSet>
 class ScZipHandler;
 
 extern "C" PLUGIN_API void GetText2(const QString& filename, const QString& encoding, bool textOnly, bool prefix, bool append, PageItem *textItem);
@@ -39,6 +41,7 @@ class DocXIm
 		void parseContentTypes();
 		void parseTheme();
 		void parseStyles();
+		void collectUsedStyleIds(QSet<QString>& paragraphIds, QSet<QString>& characterIds) const;
 		void parseStyledText(PageItem *textItem);
 		void parseParaProps(QDomElement &props, ParagraphStyle &pStyle);
 		void parseCharProps(QDomElement &props, ParagraphStyle &pStyle);
@@ -51,6 +54,7 @@ class DocXIm
 		QString themePart;
 		QString docPart;
 		QString stylePart;
+		QList<QString> styleUseParts;
 		QString themeFont1;
 		QString themeFont2;
 		std::unique_ptr<ScZipHandler> m_zip { nullptr };
@@ -61,6 +65,7 @@ class DocXIm
 		ParagraphStyle defaultParagraphStyle;
 		ParagraphStyle currentParagraphStyle;
 		CharStyle      defaultCharacterStyle;
+		QString        defaultParaStyleID;
 		QHash<QString, QString> paraStyleIDToNameMap;
 		QHash<QString, QString> charStyleIDToNameMap;
 };
