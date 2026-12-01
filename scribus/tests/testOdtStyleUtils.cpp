@@ -129,6 +129,108 @@ void TestOdtStyleUtils::cyclicParentsReturnEmptyName()
 	QCOMPARE(odtNamedParentStyleName(styles, "LoopA", "paragraph"), QString());
 }
 
+void TestOdtStyleUtils::usedStyleNamesAreCollectedByFamily()
+{
+	QDomDocument document;
+	QDomDocument::ParseResult result = document.setContent(QStringLiteral(
+		"<office:document-content"
+		" xmlns:office='urn:oasis:names:tc:opendocument:xmlns:office:1.0'"
+		" xmlns:text='urn:oasis:names:tc:opendocument:xmlns:text:1.0'>"
+		"<office:body><office:text>"
+		"<text:p text:style-name='P1'/>"
+		"<text:h text:style-name='Heading1'/>"
+		"<text:span text:style-name='T1'/>"
+		"<text:a text:style-name='T2'/>"
+		"<text:list text:style-name='ListStyle'><text:list-item><text:p text:style-name='P2'/></text:list-item></text:list>"
+		"</office:text></office:body></office:document-content>"));
+	QVERIFY(result);
+
+	const OdtUsedStyleNames used = odtCollectUsedStyleNames(document);
+	QVERIFY(used.paragraph.contains(QStringLiteral("P1")));
+	QVERIFY(used.paragraph.contains(QStringLiteral("P2")));
+	QVERIFY(used.paragraph.contains(QStringLiteral("Heading1")));
+	QVERIFY(used.character.contains(QStringLiteral("T1")));
+	QVERIFY(used.character.contains(QStringLiteral("T2")));
+	QVERIFY(!used.paragraph.contains(QStringLiteral("T1")));
+	QVERIFY(!used.character.contains(QStringLiteral("P1")));
+	QVERIFY(!used.paragraph.contains(QStringLiteral("ListStyle")));
+}
+
+void TestOdtStyleUtils::namedStyleClosureIncludesAncestors()
+{
+	const StyleMap styles = testStyles();
+	QSet<QString> usedNames;
+	usedNames.insert(QStringLiteral("P1"));
+	usedNames.insert(QStringLiteral("T1"));
+	usedNames.insert(QStringLiteral("LoopA"));
+
+	const QSet<QString> paragraphNames = odtNamedStyleClosure(styles, usedNames, QStringLiteral("paragraph"));
+	QSet<QString> expectedParagraphNames;
+	expectedParagraphNames.insert(QStringLiteral("Contents_20_1"));
+	expectedParagraphNames.insert(QStringLiteral("Index"));
+	expectedParagraphNames.insert(QStringLiteral("standard"));
+	QCOMPARE(paragraphNames, expectedParagraphNames);
+
+	const QSet<QString> characterNames = odtNamedStyleClosure(styles, usedNames, QStringLiteral("text"));
+	QSet<QString> expectedCharacterNames;
+	expectedCharacterNames.insert(QStringLiteral("Strong_20_Emphasis"));
+	QCOMPARE(characterNames, expectedCharacterNames);
+}
+
+void TestOdtStyleUtils::namedStylesAreSortedWithParentsFirst()
+{
+	const StyleMap styles = testStyles();
+	QSet<QString> includedNames;
+	includedNames.insert(QStringLiteral("Contents_20_1"));
+	includedNames.insert(QStringLiteral("Index"));
+	includedNames.insert(QStringLiteral("standard"));
+
+	const QList<QString> sorted = odtSortNamedStylesTopologically(styles, includedNames);
+	QCOMPARE(sorted.size(), 3);
+	QVERIFY(sorted.indexOf(QStringLiteral("standard")) < sorted.indexOf(QStringLiteral("Index")));
+	QVERIFY(sorted.indexOf(QStringLiteral("Index")) < sorted.indexOf(QStringLiteral("Contents_20_1")));
+}
+
+void TestOdtStyleUtils::dropCapIsParsedFromParagraphProperties()
+{
+	QDomDocument document;
+	QDomDocument::ParseResult result = document.setContent(QStringLiteral(
+		"<style:paragraph-properties xmlns:style='urn:oasis:names:tc:opendocument:xmlns:style:1.0'>"
+		"<style:drop-cap style:lines='3'/>"
+		"</style:paragraph-properties>"));
+	QVERIFY(result);
+
+	int lines = 0;
+	QVERIFY(odtParseDropCap(document.documentElement(), lines));
+	QCOMPARE(lines, 3);
+
+	QDomDocument noDropCap;
+	result = noDropCap.setContent(QStringLiteral(
+		"<style:paragraph-properties xmlns:style='urn:oasis:names:tc:opendocument:xmlns:style:1.0'/>"));
+	QVERIFY(result);
+	QVERIFY(!odtParseDropCap(noDropCap.documentElement(), lines));
+}
+
+void TestOdtStyleUtils::uppercaseTransformIsDetected()
+{
+	QDomDocument document;
+	QDomDocument::ParseResult result = document.setContent(QStringLiteral(
+		"<style:text-properties"
+		" xmlns:style='urn:oasis:names:tc:opendocument:xmlns:style:1.0'"
+		" xmlns:fo='urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0'"
+		" fo:text-transform='uppercase'/>"));
+	QVERIFY(result);
+	QVERIFY(odtIsUppercaseTransform(document.documentElement()));
+
+	result = document.setContent(QStringLiteral(
+		"<style:text-properties"
+		" xmlns:style='urn:oasis:names:tc:opendocument:xmlns:style:1.0'"
+		" xmlns:fo='urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0'"
+		" fo:text-transform='none'/>"));
+	QVERIFY(result);
+	QVERIFY(!odtIsUppercaseTransform(document.documentElement()));
+}
+
 #ifdef STANDALONE_UNIT_TEST
 QTEST_APPLESS_MAIN(TestOdtStyleUtils)
 #endif

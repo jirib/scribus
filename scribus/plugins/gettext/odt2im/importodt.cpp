@@ -27,6 +27,27 @@ for which a new license (GPL+exception) is in place.
 #include "ui/missing.h"
 #include "util.h"
 
+namespace
+{
+
+bool readOdtDom(ScZipHandler& zip, const QString& part, QDomDocument& designMapDom)
+{
+	QByteArray xmlData;
+	if (!zip.read(part, xmlData))
+		return false;
+
+	QDomDocument::ParseOptions parseOptions = QDomDocument::ParseOption::PreserveSpacingOnlyNodes;
+	QDomDocument::ParseResult parseResult = designMapDom.setContent(xmlData, parseOptions);
+	if (!parseResult)
+	{
+		qDebug() << "Error loading File" << part << parseResult.errorMessage << "at Line" << parseResult.errorLine << "Column" << parseResult.errorColumn;
+		return false;
+	}
+	return true;
+}
+
+} // namespace
+
 
 QString FileFormatName()
 {
@@ -82,10 +103,16 @@ bool ODTIm::importFile(const QString& fileName, bool textOnly)
 		}
 		else if (m_zip->contains("styles.xml"))
 		{
-			if (parseStyleSheets("styles.xml"))
+			QDomDocument stylesDom;
+			QDomDocument contentDom;
+			if (readOdtDom(*m_zip, "styles.xml", stylesDom)
+			    && readOdtDom(*m_zip, "content.xml", contentDom))
 			{
-				if (m_zip->contains("content.xml"))
-					result = parseDocReference("content.xml");
+				// Style usage has to be known before the named Scribus styles
+				// are created, otherwise every style in styles.xml is imported.
+				m_usedStyleNames = odtCollectUsedStyleNames(contentDom);
+				if (parseStyleSheetsXML(stylesDom))
+					result = parseDocReferenceXML(contentDom);
 			}
 		}
 		else
@@ -398,6 +425,73 @@ bool ODTIm::parseStyleSheetsXML(const QDomDocument &designMapDom)
 	return true;
 }
 
+void ODTIm::parseStyleProperties(const QDomElement &properties, DrawStyle& currStyle)
+{
+	if (properties.tagName() == "style:paragraph-properties")
+	{
+		currStyle.margin_top = AttributeValue(properties.attribute("fo:margin-top", ""));
+		currStyle.margin_bottom = AttributeValue(properties.attribute("fo:margin-bottom", ""));
+		currStyle.margin_left = AttributeValue(properties.attribute("fo:margin-left", ""));
+		currStyle.margin_right = AttributeValue(properties.attribute("fo:margin-right", ""));
+		currStyle.textIndent = AttributeValue(properties.attribute("fo:text-indent", ""));
+		currStyle.textAlign = AttributeValue(properties.attribute("fo:text-align", ""));
+		currStyle.lineHeight = AttributeValue(properties.attribute("fo:line-height", ""));
+		currStyle.parBackgroundColor = AttributeValue(properties.attribute("fo:background-color", ""));
+		currStyle.breakAfter = AttributeValue(properties.attribute("fo:break-after", ""));
+		currStyle.breakBefore = AttributeValue(properties.attribute("fo:break-before", ""));
+
+		int dropCapLines = 2;
+		if (odtParseDropCap(properties, dropCapLines))
+			currStyle.dropCapLines = AttributeValue(QString::number(dropCapLines));
+
+		for (QDomElement spt = properties.firstChildElement(); !spt.isNull(); spt = spt.nextSiblingElement())
+		{
+			if (spt.tagName() != "style:tab-stops")
+				continue;
+
+			QString tabDists;
+			QString tabTypes;
+			for (QDomElement spte = spt.firstChildElement(); !spte.isNull(); spte = spte.nextSiblingElement())
+			{
+				if (spte.tagName() != "style:tab-stop")
+					continue;
+
+				if (spte.hasAttribute("style:position"))
+					tabDists.append(spte.attribute("style:position") + ";");
+				else
+					tabDists.append("0;");
+				if (spte.hasAttribute("style:type"))
+					tabTypes.append(spte.attribute("style:type") + " ");
+				else
+					tabTypes.append("left ");
+			}
+			currStyle.tabDists = AttributeValue(tabDists);
+			currStyle.tabTypes = AttributeValue(tabTypes);
+		}
+	}
+	else if (properties.tagName() == "style:text-properties")
+	{
+		currStyle.fontName = AttributeValue(properties.attribute("style:font-name", ""));
+		if (!currStyle.fontName.valid)
+			currStyle.fontName = AttributeValue(properties.attribute("fo:font-family", ""));
+		currStyle.fontSize = AttributeValue(properties.attribute("fo:font-size", ""));
+		currStyle.fontColor = AttributeValue(properties.attribute("fo:color", ""));
+		currStyle.fontStyle = AttributeValue(properties.attribute("fo:font-style", ""));
+		currStyle.fontWeight = AttributeValue(properties.attribute("fo:font-weight", ""));
+		currStyle.textBackgroundColor = AttributeValue(properties.attribute("fo:background-color", ""));
+		currStyle.textPos = AttributeValue(properties.attribute("style:text-position", ""));
+		currStyle.textOutline = AttributeValue(properties.attribute("style:text-outline", ""));
+		currStyle.textUnderline = AttributeValue(properties.attribute("style:text-underline-style", ""));
+		currStyle.textUnderlineWords = AttributeValue(properties.attribute("style:text-underline-mode", ""));
+		currStyle.textUnderlineColor = AttributeValue(properties.attribute("style:text-underline-color", ""));
+		currStyle.textStrikeThrough = AttributeValue(properties.attribute("style:text-line-through-style", ""));
+		currStyle.textShadow = AttributeValue(properties.attribute("fo:text-shadow", ""));
+		currStyle.fontVariant = AttributeValue(properties.attribute("fo:font-variant", ""));
+		currStyle.textTransform = AttributeValue(properties.attribute("fo:text-transform", ""));
+		currStyle.language = AttributeValue(properties.attribute("fo:language", ""));
+	}
+}
+
 void ODTIm::parseStyles(const QDomElement &sp, const QString& type)
 {
 	for (QDomElement spd = sp.firstChildElement(); !spd.isNull(); spd = spd.nextSiblingElement() )
@@ -407,68 +501,8 @@ void ODTIm::parseStyles(const QDomElement &sp, const QString& type)
 			DrawStyle currStyle;
 			currStyle.styleOrigin = AttributeValue(type);
 			for (QDomElement spe = spd.firstChildElement(); !spe.isNull(); spe = spe.nextSiblingElement() )
-			{
-				if (spe.tagName() == "style:paragraph-properties")
-				{
-					currStyle.margin_top = AttributeValue(spe.attribute("fo:margin-top", ""));
-					currStyle.margin_bottom = AttributeValue(spe.attribute("fo:margin-bottom", ""));
-					currStyle.margin_left = AttributeValue(spe.attribute("fo:margin-left", ""));
-					currStyle.margin_right = AttributeValue(spe.attribute("fo:margin-right", ""));
-					currStyle.textIndent = AttributeValue(spe.attribute("fo:text-indent", ""));
-					currStyle.textAlign = AttributeValue(spe.attribute("fo:text-align", ""));
-					currStyle.lineHeight = AttributeValue(spe.attribute("fo:line-height", ""));
-					currStyle.parBackgroundColor = AttributeValue(spe.attribute("fo:background-color", ""));
-					currStyle.breakAfter = AttributeValue(spe.attribute("fo:break-after", ""));
-					currStyle.breakBefore = AttributeValue(spe.attribute("fo:break-before", ""));
-					if (spe.hasChildNodes())
-					{
-						for (QDomElement spt = spe.firstChildElement(); !spt.isNull(); spt = spt.nextSiblingElement() )
-						{
-							if (spt.tagName() == "style:tab-stops")
-							{
-								QString tabDists;
-								QString tabTypes;
-								for (QDomElement spte = spt.firstChildElement(); !spte.isNull(); spte = spte.nextSiblingElement() )
-								{
-									if (spte.tagName() == "style:tab-stop")
-									{
-										if (spte.hasAttribute("style:position"))
-											tabDists.append(spte.attribute("style:position") + ";");
-										else
-											tabDists.append("0;");
-										if (spte.hasAttribute("style:type"))
-											tabTypes.append(spte.attribute("style:type") + " ");
-										else
-											tabTypes.append("left ");
-									}
-								}
-								currStyle.tabDists = AttributeValue(tabDists);
-								currStyle.tabTypes = AttributeValue(tabTypes);
-							}
-						}
-					}
-				}
-				else if (spe.tagName() == "style:text-properties")
-				{
-					currStyle.fontName = AttributeValue(spe.attribute("style:font-name", ""));
-					if (!currStyle.fontName.valid)
-						currStyle.fontName = AttributeValue(spe.attribute("fo:font-family", ""));
-					currStyle.fontSize = AttributeValue(spe.attribute("fo:font-size", ""));
-					currStyle.fontColor = AttributeValue(spe.attribute("fo:color", ""));
-					currStyle.fontStyle = AttributeValue(spe.attribute("fo:font-style", ""));
-					currStyle.fontWeight = AttributeValue(spe.attribute("fo:font-weight", ""));
-					currStyle.textBackgroundColor = AttributeValue(spe.attribute("fo:background-color", ""));
-					currStyle.textPos = AttributeValue(spe.attribute("style:text-position", ""));
-					currStyle.textOutline = AttributeValue(spe.attribute("style:text-outline", ""));
-					currStyle.textUnderline = AttributeValue(spe.attribute("style:text-underline-style", ""));
-					currStyle.textUnderlineWords = AttributeValue(spe.attribute("style:text-underline-mode", ""));
-					currStyle.textUnderlineColor = AttributeValue(spe.attribute("style:text-underline-color", ""));
-					currStyle.textStrikeThrough = AttributeValue(spe.attribute("style:text-line-through-style", ""));
-					currStyle.textShadow = AttributeValue(spe.attribute("fo:text-shadow", ""));
-					currStyle.fontVariant = AttributeValue(spe.attribute("fo:font-variant", ""));
-					currStyle.language = AttributeValue(spe.attribute("fo:language", ""));
-				}
-			}
+				parseStyleProperties(spe, currStyle);
+
 			if (spd.attribute("style:family") == "paragraph")
 				parDefaultStyle = currStyle;
 			else if (spd.attribute("style:family") == "text")
@@ -488,127 +522,128 @@ void ODTIm::parseStyles(const QDomElement &sp, const QString& type)
 			currStyle.styleType = AttributeValue(spd.attribute("style:family", ""));
 			currStyle.styleOrigin = AttributeValue(type);
 			for (QDomElement spe = spd.firstChildElement(); !spe.isNull(); spe = spe.nextSiblingElement() )
-			{
-				if (spe.tagName() == "style:paragraph-properties")
-				{
-					currStyle.margin_top = AttributeValue(spe.attribute("fo:margin-top", ""));
-					currStyle.margin_bottom = AttributeValue(spe.attribute("fo:margin-bottom", ""));
-					currStyle.margin_left = AttributeValue(spe.attribute("fo:margin-left", ""));
-					currStyle.margin_right = AttributeValue(spe.attribute("fo:margin-right", ""));
-					currStyle.textIndent = AttributeValue(spe.attribute("fo:text-indent", ""));
-					currStyle.textAlign = AttributeValue(spe.attribute("fo:text-align", ""));
-					currStyle.lineHeight = AttributeValue(spe.attribute("fo:line-height", ""));
-					currStyle.parBackgroundColor = AttributeValue(spe.attribute("fo:background-color", ""));
-					currStyle.breakAfter = AttributeValue(spe.attribute("fo:break-after", ""));
-					currStyle.breakBefore = AttributeValue(spe.attribute("fo:break-before", ""));
-					if (spe.hasChildNodes())
-					{
-						for (QDomElement spt = spe.firstChildElement(); !spt.isNull(); spt = spt.nextSiblingElement() )
-						{
-							if (spt.tagName() == "style:tab-stops")
-							{
-								QString tabDists;
-								QString tabTypes;
-								for (QDomElement spte = spt.firstChildElement(); !spte.isNull(); spte = spte.nextSiblingElement() )
-								{
-									if (spte.tagName() == "style:tab-stop")
-									{
-										if (spte.hasAttribute("style:position"))
-											tabDists.append(spte.attribute("style:position") + ";");
-										else
-											tabDists.append("0;");
-										if (spte.hasAttribute("style:type"))
-											tabTypes.append(spte.attribute("style:type") + " ");
-										else
-											tabTypes.append("left ");
-									}
-								}
-								currStyle.tabDists = AttributeValue(tabDists);
-								currStyle.tabTypes = AttributeValue(tabTypes);
-							}
-						}
-					}
-				}
-				else if (spe.tagName() == "style:text-properties")
-				{
-					currStyle.fontName = AttributeValue(spe.attribute("style:font-name", ""));
-					if (!currStyle.fontName.valid)
-						currStyle.fontName = AttributeValue(spe.attribute("fo:font-family", ""));
-					currStyle.fontSize = AttributeValue(spe.attribute("fo:font-size", ""));
-					currStyle.fontColor = AttributeValue(spe.attribute("fo:color", ""));
-					currStyle.fontStyle = AttributeValue(spe.attribute("fo:font-style", ""));
-					currStyle.fontWeight = AttributeValue(spe.attribute("fo:font-weight", ""));
-					currStyle.textBackgroundColor = AttributeValue(spe.attribute("fo:background-color", ""));
-					currStyle.textPos = AttributeValue(spe.attribute("style:text-position", ""));
-					currStyle.textOutline = AttributeValue(spe.attribute("style:text-outline", ""));
-					currStyle.textUnderline = AttributeValue(spe.attribute("style:text-underline-style", ""));
-					currStyle.textUnderlineWords = AttributeValue(spe.attribute("style:text-underline-mode", ""));
-					currStyle.textUnderlineColor = AttributeValue(spe.attribute("style:text-underline-color", ""));
-					currStyle.textStrikeThrough = AttributeValue(spe.attribute("style:text-line-through-style", ""));
-					currStyle.textShadow = AttributeValue(spe.attribute("fo:text-shadow", ""));
-					currStyle.fontVariant = AttributeValue(spe.attribute("fo:font-variant", ""));
-					currStyle.language = AttributeValue(spe.attribute("fo:language", ""));
-				}
-			}
+				parseStyleProperties(spe, currStyle);
+
 			currStyle.displayName = AttributeValue(spd.attribute("style:display-name", ""));
 			m_Styles.insert(spd.attribute("style:name"), currStyle);
-			if (type == "styles")
-			{
-				ObjStyleODT tmpOStyle;
-				resolveStyle(tmpOStyle, spd.attribute("style:name"));
-				if (spd.attribute("style:family") == "paragraph")
-				{
-					ParagraphStyle newStyle;
-					newStyle.erase();
-					newStyle.setDefaultStyle(false);
-					newStyle.setLineSpacingMode(ParagraphStyle::AutomaticLineSpacing);
-					QString styleName = spd.attribute("style:name");
-					if (currStyle.displayName.valid)
-						styleName = currStyle.displayName.value;
-					if (m_prefixName)
-						newStyle.setName(m_item->itemName() + "_" + styleName);
-					else
-						newStyle.setName(styleName);
-					QString parentName = CommonStrings::DefaultParagraphStyle;
-					if (currStyle.parentStyle.valid)
-					{
-						if (m_Styles.contains(currStyle.parentStyle.value))
-						{
-							DrawStyle pStyle = m_Styles[currStyle.parentStyle.value];
-							parentName = currStyle.parentStyle.value;
-							if (pStyle.displayName.valid)
-								parentName = pStyle.displayName.value;
-						}
-					}
-					if (m_prefixName && (parentName != CommonStrings::DefaultParagraphStyle))
-						newStyle.setParent(m_item->itemName() + "_" + parentName);
-					else
-						newStyle.setParent(parentName);
-					applyParagraphStyle(newStyle, tmpOStyle);
-					applyCharacterStyle(newStyle.charStyle(), tmpOStyle);
-					StyleSet<ParagraphStyle>tmp;
-					tmp.create(newStyle);
-					m_Doc->redefineStyles(tmp, false);
-				}
-				else if (spd.attribute("style:family") == "text")
-				{
-					CharStyle newStyle;
-					newStyle.setDefaultStyle(false);
-					QString styleName = spd.attribute("style:name");
-					if (currStyle.displayName.valid)
-						styleName = currStyle.displayName.value;
-					if (m_prefixName)
-						newStyle.setName(m_item->itemName() + "_" + styleName);
-					else
-						newStyle.setName(styleName);
-					newStyle.setParent(CommonStrings::DefaultCharacterStyle);
-					applyCharacterStyle(newStyle, tmpOStyle);
-					StyleSet<CharStyle> temp;
-					temp.create(newStyle);
-					m_Doc->redefineCharStyles(temp, false);
-				}
-			}
 		}
+	}
+}
+
+void ODTIm::createNamedStyles()
+{
+	if (m_namedStylesCreated)
+		return;
+	m_namedStylesCreated = true;
+
+	const QString prefix = m_prefixName ? m_item->itemName() + "_" : QString();
+	const QSet<QString> neededParagraphStyles = odtNamedStyleClosure(m_Styles, m_usedStyleNames.paragraph, "paragraph");
+	const QSet<QString> neededCharacterStyles = odtNamedStyleClosure(m_Styles, m_usedStyleNames.character, "text");
+
+	const QList<QString> paragraphStyleNames = odtSortNamedStylesTopologically(m_Styles, neededParagraphStyles);
+	for (const QString& styleName : paragraphStyleNames)
+	{
+		auto it = m_Styles.constFind(styleName);
+		if (it == m_Styles.constEnd())
+			continue;
+		const DrawStyle& currStyle = it.value();
+		if (!currStyle.styleOrigin.valid || currStyle.styleOrigin.value != "styles")
+			continue;
+		if (currStyle.styleType.valid && !currStyle.styleType.value.isEmpty() && currStyle.styleType.value != "paragraph")
+			continue;
+
+		ObjStyleODT odtStyle;
+		resolveStyle(odtStyle, styleName);
+
+		ParagraphStyle newStyle;
+		newStyle.erase();
+		newStyle.setDefaultStyle(false);
+		newStyle.setLineSpacingMode(ParagraphStyle::AutomaticLineSpacing);
+		QString importedName = currStyle.displayName.valid ? currStyle.displayName.value : styleName;
+		if (!prefix.isEmpty())
+			importedName.prepend(prefix);
+		newStyle.setName(importedName);
+
+		QString parentSourceName;
+		QString parentName = CommonStrings::DefaultParagraphStyle;
+		if (currStyle.parentStyle.valid)
+		{
+			QString resolvedParentName;
+			if (odtNamedParentStyle(m_Styles, currStyle.parentStyle.value, "paragraph", parentSourceName, resolvedParentName, prefix))
+				parentName = resolvedParentName;
+		}
+
+		newStyle.setParent(parentName);
+		applyParagraphStyle(newStyle, odtStyle);
+		applyCharacterStyle(newStyle.charStyle(), odtStyle);
+
+		// Named styles must only define values that are not already provided by
+		// their parent, so that font and other inherited properties keep working
+		// when the parent style changes in Scribus.
+		if (!parentSourceName.isEmpty() && m_Doc->paragraphStyles().contains(parentName))
+		{
+			ObjStyleODT parentOdtStyle;
+			resolveStyle(parentOdtStyle, parentSourceName);
+			ParagraphStyle parentBaseline;
+			parentBaseline.erase();
+			applyParagraphStyle(parentBaseline, parentOdtStyle);
+			applyCharacterStyle(parentBaseline.charStyle(), parentOdtStyle);
+			newStyle.eraseStyle(parentBaseline);
+		}
+
+		StyleSet<ParagraphStyle> tmp;
+		tmp.create(newStyle);
+		m_Doc->redefineStyles(tmp, false);
+	}
+
+	const QList<QString> characterStyleNames = odtSortNamedStylesTopologically(m_Styles, neededCharacterStyles);
+	for (const QString& styleName : characterStyleNames)
+	{
+		auto it = m_Styles.constFind(styleName);
+		if (it == m_Styles.constEnd())
+			continue;
+		const DrawStyle& currStyle = it.value();
+		if (!currStyle.styleOrigin.valid || currStyle.styleOrigin.value != "styles")
+			continue;
+		if (currStyle.styleType.valid && !currStyle.styleType.value.isEmpty() && currStyle.styleType.value != "text")
+			continue;
+
+		ObjStyleODT odtStyle;
+		resolveStyle(odtStyle, styleName);
+
+		CharStyle newStyle;
+		newStyle.erase();
+		newStyle.setDefaultStyle(false);
+		QString importedName = currStyle.displayName.valid ? currStyle.displayName.value : styleName;
+		if (!prefix.isEmpty())
+			importedName.prepend(prefix);
+		newStyle.setName(importedName);
+
+		QString parentSourceName;
+		QString parentName = CommonStrings::DefaultCharacterStyle;
+		if (currStyle.parentStyle.valid)
+		{
+			QString resolvedParentName;
+			if (odtNamedParentStyle(m_Styles, currStyle.parentStyle.value, "text", parentSourceName, resolvedParentName, prefix))
+				parentName = resolvedParentName;
+		}
+
+		newStyle.setParent(parentName);
+		applyCharacterStyle(newStyle, odtStyle);
+
+		if (!parentSourceName.isEmpty() && m_Doc->charStyles().contains(parentName))
+		{
+			ObjStyleODT parentOdtStyle;
+			resolveStyle(parentOdtStyle, parentSourceName);
+			CharStyle parentBaseline;
+			parentBaseline.erase();
+			applyCharacterStyle(parentBaseline, parentOdtStyle);
+			newStyle.eraseCharStyle(parentBaseline);
+		}
+
+		StyleSet<CharStyle> tmp;
+		tmp.create(newStyle);
+		m_Doc->redefineCharStyles(tmp, false);
 	}
 }
 
@@ -631,7 +666,12 @@ bool ODTIm::parseDocReference(const QString& designMap)
 
 bool ODTIm::parseDocReferenceXML(const QDomDocument &designMapDom)
 {
+	odtMergeUsedStyleNames(m_usedStyleNames, odtCollectUsedStyleNames(designMapDom));
+
 	QDomElement docElem = designMapDom.documentElement();
+
+	// Parse every style definition before creating the Scribus styles. The
+	// automatic styles can refer to named styles declared later in the file.
 	for (QDomElement drawPag = docElem.firstChildElement(); !drawPag.isNull(); drawPag = drawPag.nextSiblingElement())
 	{
 		if (drawPag.tagName() == "office:font-face-decls")
@@ -656,16 +696,21 @@ bool ODTIm::parseDocReferenceXML(const QDomDocument &designMapDom)
 			parseStyles(drawPag, "styles");
 		else if (drawPag.tagName() == "office:automatic-styles")
 			parseStyles(drawPag, "auto");
-		else if (drawPag.tagName() == "office:body")
+	}
+
+	createNamedStyles();
+
+	for (QDomElement drawPag = docElem.firstChildElement(); !drawPag.isNull(); drawPag = drawPag.nextSiblingElement())
+	{
+		if (drawPag.tagName() != "office:body")
+			continue;
+		for (QDomElement sp = drawPag.firstChildElement(); !sp.isNull(); sp = sp.nextSiblingElement() )
 		{
-			for (QDomElement sp = drawPag.firstChildElement(); !sp.isNull(); sp = sp.nextSiblingElement() )
+			if (sp.tagName() == "office:text")
 			{
-				if (sp.tagName() == "office:text")
-				{
-					ObjStyleODT tmpOStyle;
-					resolveStyle(tmpOStyle, "standard");
-					parseText(sp, m_item, tmpOStyle);
-				}
+				ObjStyleODT tmpOStyle;
+				resolveStyle(tmpOStyle, "standard");
+				parseText(sp, m_item, tmpOStyle);
 			}
 		}
 	}
@@ -675,6 +720,12 @@ bool ODTIm::parseDocReferenceXML(const QDomDocument &designMapDom)
 bool ODTIm::findNamedParagraphStyle(const QString& styleName, QString& sourceStyleName, QString& importedStyleName) const
 {
 	return odtNamedParentStyle(m_Styles, styleName, "paragraph", sourceStyleName, importedStyleName,
+	                           m_prefixName ? m_item->itemName() + "_" : QString());
+}
+
+bool ODTIm::findNamedCharacterStyle(const QString& styleName, QString& sourceStyleName, QString& importedStyleName) const
+{
+	return odtNamedParentStyle(m_Styles, styleName, "text", sourceStyleName, importedStyleName,
 	                           m_prefixName ? m_item->itemName() + "_" : QString());
 }
 
@@ -690,14 +741,39 @@ void ODTIm::parseTextSpan(const QDomElement &elem, PageItem* item, const Paragra
 	if (!textStyleName.isEmpty())
 	{
 		resolveStyle(odtStyle, textStyleName);
-		const QString charStyleName = odtNamedParentStyleName(m_Styles, textStyleName, "text",
-		                                                      m_prefixName ? m_item->itemName() + "_" : QString());
-		if (!charStyleName.isEmpty())
-			cStyle.setParent(charStyleName);
+		QString namedSourceName;
+		QString charStyleName = odtNamedParentStyleName(m_Styles, textStyleName, "text",
+		                                                m_prefixName ? m_item->itemName() + "_" : QString());
+		if (!charStyleName.isEmpty() && m_Doc->charStyles().contains(charStyleName))
+		{
+			if (findNamedCharacterStyle(textStyleName, namedSourceName, charStyleName))
+			{
+				ObjStyleODT parentOdtStyle = tmpOStyle;
+				resolveStyle(parentOdtStyle, namedSourceName);
+				CharStyle parentBaseline;
+				applyCharacterStyle(parentBaseline, parentOdtStyle);
+				CharStyle tempStyle;
+				applyCharacterStyle(tempStyle, odtStyle);
+				tempStyle.eraseCharStyle(parentBaseline);
+				cStyle.erase();
+				cStyle.setParent(charStyleName);
+				cStyle.applyCharStyle(tempStyle);
+			}
+			else
+			{
+				cStyle.setParent(charStyleName);
+			}
+		}
+		else
+		{
+			applyCharacterStyle(cStyle, odtStyle);
+		}
 		m_textStylesStack.push(textStyleName);
 	}
-	
-	applyCharacterStyle(cStyle, odtStyle);
+	else
+	{
+		applyCharacterStyle(cStyle, odtStyle);
+	}
 
 	for (QDomNode spn = elem.firstChild(); !spn.isNull(); spn = spn.nextSibling())
 	{
@@ -749,14 +825,39 @@ void ODTIm::parseTextHyperlink(const QDomElement &elem, PageItem* item, const Pa
 	if (!textStyleName.isEmpty())
 	{
 		resolveStyle(odtStyle, textStyleName);
-		const QString charStyleName = odtNamedParentStyleName(m_Styles, textStyleName, "text",
-		                                                      m_prefixName ? m_item->itemName() + "_" : QString());
-		if (!charStyleName.isEmpty())
-			cStyle.setParent(charStyleName);
+		QString namedSourceName;
+		QString charStyleName = odtNamedParentStyleName(m_Styles, textStyleName, "text",
+		                                                m_prefixName ? m_item->itemName() + "_" : QString());
+		if (!charStyleName.isEmpty() && m_Doc->charStyles().contains(charStyleName))
+		{
+			if (findNamedCharacterStyle(textStyleName, namedSourceName, charStyleName))
+			{
+				ObjStyleODT parentOdtStyle = tmpOStyle;
+				resolveStyle(parentOdtStyle, namedSourceName);
+				CharStyle parentBaseline;
+				applyCharacterStyle(parentBaseline, parentOdtStyle);
+				CharStyle tempStyle;
+				applyCharacterStyle(tempStyle, odtStyle);
+				tempStyle.eraseCharStyle(parentBaseline);
+				cStyle.erase();
+				cStyle.setParent(charStyleName);
+				cStyle.applyCharStyle(tempStyle);
+			}
+			else
+			{
+				cStyle.setParent(charStyleName);
+			}
+		}
+		else
+		{
+			applyCharacterStyle(cStyle, odtStyle);
+		}
 		m_textStylesStack.push(textStyleName);
 	}
-	
-	applyCharacterStyle(cStyle, odtStyle);
+	else
+	{
+		applyCharacterStyle(cStyle, odtStyle);
+	}
 
 	for (QDomNode spn = elem.firstChild(); !spn.isNull(); spn = spn.nextSibling())
 	{
@@ -828,7 +929,8 @@ void ODTIm::parseTextParagraph(const QDomNode &elem, PageItem* item, const Parag
 	if (!pStyleName.isEmpty())
 	{
 		resolveStyle(pStyle, pStyleName);
-		hasNamedParagraphStyle = findNamedParagraphStyle(pStyleName, namedOdtStyleName, parStyleName);
+		hasNamedParagraphStyle = findNamedParagraphStyle(pStyleName, namedOdtStyleName, parStyleName)
+		                         && m_Doc->paragraphStyles().contains(parStyleName);
 		m_textStylesStack.push(pStyleName);
 	}
 
@@ -1010,17 +1112,24 @@ void ODTIm::applyCharacterStyle(CharStyle &tmpCStyle, const ObjStyleODT &oStyle)
 	}
 	if (oStyle.textUnderline)
 	{
-		styleEffects |= ScStyle_Underline;
+		if (oStyle.textUnderlineWords)
+		{
+			// ODF's skip-white-space underline mode underlines words only.
+			styleEffects |= ScStyle_UnderlineWords;
+			styleEffects &= ~ScStyle_Underline;
+		}
+		else
+		{
+			styleEffects |= ScStyle_Underline;
+			styleEffects &= ~ScStyle_UnderlineWords;
+		}
 		tmpCStyle.setUnderlineOffset(-1);
 		tmpCStyle.setUnderlineWidth(-1);
 		tmpCStyle.setStrokeColor(oStyle.textUnderlineColor);
 	}
 	if (oStyle.textStrikeThrough)
 	{
-		if (oStyle.textUnderlineWords)
-			styleEffects |= ScStyle_UnderlineWords;
-		else
-			styleEffects |= ScStyle_Strikethrough;
+		styleEffects |= ScStyle_Strikethrough;
 		tmpCStyle.setStrikethruOffset(-1);
 		tmpCStyle.setStrikethruWidth(-1);
 		tmpCStyle.setStrokeColor(oStyle.CurrColorText);
@@ -1035,6 +1144,10 @@ void ODTIm::applyCharacterStyle(CharStyle &tmpCStyle, const ObjStyleODT &oStyle)
 	if (oStyle.textSmallCaps)
 	{
 		styleEffects |= ScStyle_SmallCaps;
+	}
+	if (oStyle.textAllCaps)
+	{
+		styleEffects |= ScStyle_AllCaps;
 	}
 	tmpCStyle.setFeatures(styleEffects.featureList());
 	if ((oStyle.fontStyle == "italic") && (oStyle.fontWeight == "bold"))
@@ -1059,6 +1172,11 @@ void ODTIm::applyParagraphStyle(ParagraphStyle &tmpStyle, const ObjStyleODT &oSt
 	tmpStyle.setGapBefore(oStyle.margin_top);
 	tmpStyle.setBackgroundColor(oStyle.CurrColorBPara);
 	tmpStyle.setTabValues(oStyle.tabStops);
+	if (oStyle.hasDropCap)
+	{
+		tmpStyle.setHasDropCap(true);
+		tmpStyle.setDropCapLines(oStyle.dropCapLines);
+	}
 }
 
 void ODTIm::resolveStyle(ObjStyleODT &tmpOStyle, const QString& styleName)
@@ -1069,15 +1187,16 @@ void ODTIm::resolveStyle(ObjStyleODT &tmpOStyle, const QString& styleName)
 	DrawStyle actStyle;
 	DrawStyle currStyle = m_Styles[styleName];
 	QStringList parents;
+	QSet<QString> visited;
+	visited.insert(styleName);
 	while (currStyle.parentStyle.valid)
 	{
-		if (m_Styles.contains(currStyle.parentStyle.value))
-		{
-			parents.prepend(currStyle.parentStyle.value);
-			currStyle = m_Styles[currStyle.parentStyle.value];
-		}
-		else
+		const QString parentName = currStyle.parentStyle.value;
+		if (visited.contains(parentName) || !m_Styles.contains(parentName))
 			break;
+		visited.insert(parentName);
+		parents.prepend(parentName);
+		currStyle = m_Styles[parentName];
 	}
 	parents.append(styleName);
 
@@ -1132,6 +1251,10 @@ void ODTIm::resolveStyle(ObjStyleODT &tmpOStyle, const QString& styleName)
 			actStyle.textShadow = AttributeValue(currStyle.textShadow.value);
 		if (currStyle.fontVariant.valid)
 			actStyle.fontVariant = AttributeValue(currStyle.fontVariant.value);
+		if (currStyle.textTransform.valid)
+			actStyle.textTransform = AttributeValue(currStyle.textTransform.value);
+		if (currStyle.dropCapLines.valid)
+			actStyle.dropCapLines = AttributeValue(currStyle.dropCapLines.value);
 		if (currStyle.lineHeight.valid)
 			actStyle.lineHeight = AttributeValue(currStyle.lineHeight.value);
 		if (currStyle.fontColor.valid)
@@ -1296,6 +1419,17 @@ void ODTIm::resolveStyle(ObjStyleODT &tmpOStyle, const QString& styleName)
 		tmpOStyle.textShadow = actStyle.textShadow.value != "none";
 	if (actStyle.fontVariant.valid)
 		tmpOStyle.textSmallCaps = actStyle.fontVariant.value == "small-caps";
+	if (actStyle.textTransform.valid)
+		tmpOStyle.textAllCaps = actStyle.textTransform.value == "uppercase";
+	if (actStyle.dropCapLines.valid)
+	{
+		const int lines = actStyle.dropCapLines.value.toInt();
+		if (lines > 0)
+		{
+			tmpOStyle.hasDropCap = true;
+			tmpOStyle.dropCapLines = lines;
+		}
+	}
 	if (actStyle.lineHeight.valid)
 	{
 		if (actStyle.lineHeight.value == "normal")

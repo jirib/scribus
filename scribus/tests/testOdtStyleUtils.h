@@ -18,6 +18,11 @@ private slots:
 	void namedAncestorWithWrongFamilyIsSkipped();
 	void missingParentReturnsEmptyName();
 	void cyclicParentsReturnEmptyName();
+	void usedStyleNamesAreCollectedByFamily();
+	void namedStyleClosureIncludesAncestors();
+	void namedStylesAreSortedWithParentsFirst();
+	void dropCapIsParsedFromParagraphProperties();
+	void uppercaseTransformIsDetected();
 };
 
 #endif

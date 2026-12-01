@@ -13,6 +13,7 @@ for which a new license (GPL+exception) is in place.
 #ifndef ODTIM_H
 #define ODTIM_H
 
+#include "odtstyleutils.h"
 #include "pluginapi.h"
 #include "pageitem.h"
 #include "scribusstructs.h"
@@ -53,6 +54,9 @@ public:
 	bool textStrikeThrough {false};
 	bool textShadow {false};
 	bool textSmallCaps {false};
+	bool textAllCaps {false};
+	bool hasDropCap {false};
+	int dropCapLines {2};
 	double lineHeight {1.0};
 	bool absLineHeight {false};
 	double margin_top {0.0};
@@ -99,6 +103,8 @@ private:
 		AttributeValue textStrikeThrough;
 		AttributeValue textShadow;
 		AttributeValue fontVariant;
+		AttributeValue textTransform;
+		AttributeValue dropCapLines;
 		AttributeValue textBackgroundColor;
 		AttributeValue parBackgroundColor;
 		AttributeValue lineHeight;
@@ -127,6 +133,8 @@ private:
 	bool parseStyleSheets(const QString& designMap);
 	bool parseStyleSheetsXML(const QDomDocument &designMapDom);
 	void parseStyles(const QDomElement &sp, const QString& type);
+	void parseStyleProperties(const QDomElement &properties, DrawStyle& currStyle);
+	void createNamedStyles();
 	bool parseDocReference(const QString& designMap);
 	bool parseDocReferenceXML(const QDomDocument &designMapDom);
 	void parseTextSpan(const QDomElement &elem, PageItem* item, const ParagraphStyle &tmpStyle, const CharStyle &tmpCStyle, const ObjStyleODT& tmpOStyle, int &posC);
@@ -139,6 +147,7 @@ private:
 	void applyParagraphStyle(ParagraphStyle &tmpStyle, const ObjStyleODT &oStyle);
 	void resolveStyle(ObjStyleODT &tmpOStyle, const QString& pAttrs);
 	bool findNamedParagraphStyle(const QString& styleName, QString& sourceStyleName, QString& importedStyleName) const;
+	bool findNamedCharacterStyle(const QString& styleName, QString& sourceStyleName, QString& importedStyleName) const;
 	double parseUnit(const QString &unit) const;
 	QString parseColor( const QString &s );
 	QString constructFontName(const QString& fontBaseName, const QString& fontStyle);
@@ -153,8 +162,10 @@ private:
 	QHash<QString, QString> m_fontMap;
 	QHash<QString, DrawStyle> m_Styles;
 	QStack<QString> m_textStylesStack;
+	OdtUsedStyleNames m_usedStyleNames;
 	DrawStyle parDefaultStyle;
 	DrawStyle txtDefaultStyle;
+	bool m_namedStylesCreated {false};
 };
 
 #endif
